@@ -299,67 +299,52 @@ class TransactionApp(tk.Tk):
     # --- generate call ---
     def generate(self):
         path = self.file_path_var.get()
-        if not path:
-            self._log("Error: No file selected.")
-            messagebox.showerror("Error", "Please select an Excel file before generating.")
-            return
-        if not os.path.exists(path):
-            self._log(f"Error: File not found at {path}")
-            messagebox.showerror("Error", f"File not found: {path}")
-            return
+        # … your existing validation …
+
+        # build the same list you’d pass on the CLI:
+        argv = [
+            "--file", path,
+            "--date", self.date_entry.get_date().strftime("%m/%d/%Y"),
+            "--type", self.type_var.get()
+        ]
+
+        # optional args:
+        raw_amt = self.amt_var.get().lstrip('$')
+        if raw_amt and self.type_var.get() in ("Initial Funding", "Draw"):
+            argv += ["--amount", raw_amt]
+
+        sofr = self.sofr_var.get().rstrip('%')
+        if sofr and float(sofr) != 0:
+            argv += ["--sofr", f"{sofr}%"]
+
+        pik = self.pik_var.get().rstrip('%')
+        if pik and float(pik) != 0:
+            argv += ["--pik", f"{pik}%"]
+
+        sheet = self.sheet_var.get()
+        if sheet:
+            argv += ["--sheet", sheet]
+
+        if self.type_var.get() == "Initial Funding":
+            cr = self.cash_var.get().rstrip('%')
+            fl = self.floor_var.get().rstrip('%')
+            sp = self.spread_var.get().rstrip('%')
+            if cr:
+                argv += ["--cashrate", f"{cr}%"]
+            if fl:
+                argv += ["--floor", f"{fl}%"]
+            if sp:
+                argv += ["--spread", f"{sp}%"]
 
         try:
-            date_str = self.date_entry.get_date().strftime("%m/%d/%Y")
-            tx_type  = self.type_var.get()
-
-            raw_amt = self.amt_var.get().lstrip('$') if tx_type in ("Initial Funding","Draw") else "0"
-            amt_val = float(raw_amt) if raw_amt else 0.0
-            tx_amt  = "" if amt_val == 0.0 else raw_amt
-
-            sofr_num = self.sofr_var.get().rstrip('%')
-            sof_val  = float(sofr_num) if sofr_num else 0.0
-            sofr_arg = "" if sof_val == 0.0 else f"{sofr_num}%"
-
-            pik_num = self.pik_var.get().rstrip('%')
-            pik_val = float(pik_num) if pik_num else 0.0
-            pik_arg = "" if pik_val == 0.0 else f"{pik_num}%"
-
-            sheet_name = self.sheet_var.get()
-
-            cmd = [
-                sys.executable, "generate_transactions.py",
-                "--file", path,
-                "--date", date_str,
-                "--type", tx_type
-            ]
-            if tx_amt:
-                cmd += ["--amount", tx_amt]
-            if sofr_arg:
-                cmd += ["--sofr", sofr_arg]
-            if pik_arg:
-                cmd += ["--pik", pik_arg]
-            if sheet_name:
-                cmd += ["--sheet", sheet_name]
-
-            if tx_type == "Initial Funding":
-                cash_num   = self.cash_var.get().rstrip('%')
-                floor_num  = self.floor_var.get().rstrip('%')
-                spread_num = self.spread_var.get().rstrip('%')
-
-                if cash_num:
-                    cmd += ["--cashrate", f"{cash_num}%"]
-                if floor_num:
-                    cmd += ["--floor", f"{floor_num}%"]
-                if spread_num:
-                    cmd += ["--spread", f"{spread_num}%"]
-
-            self._log(f"Running: {' '.join(cmd)}")
-            subprocess.run(cmd, check=True)
+            self._log(f"Running in-process: generate_transactions.main({argv})")
+            # call your CLI logic directly:
+            generate_transactions.main(argv)
             self._log("Transactions generated successfully.")
             messagebox.showinfo("Success", "Transactions generated successfully.")
         except Exception as e:
             self._log(f"Error: {e}")
-            messagebox.showerror("Error", f"{e}")
+            messagebox.showerror("Error", str(e))
 
 if __name__ == "__main__":
     app = TransactionApp()

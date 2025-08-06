@@ -48,7 +48,7 @@ def clean_money_regex(s) -> float:
         return 0.0
     return float(cleaned)
 
-def parse_args():
+def parse_args(argv=None):
     p = argparse.ArgumentParser(
         description="Generate and append transactions to an Excel sheet"
     )
@@ -71,10 +71,12 @@ def parse_args():
     p.add_argument('--floor',    '-fl', help="Floor rate for Initial Funding")
     p.add_argument('--spread', '-sp', help="Spread Rate for Initial Funding")
 
-    return p.parse_args()
+    # if argv is None, parse_args() will default to sys.argv[1:]
+    return p.parse_args(argv)
 
-if __name__ == "__main__":
-    args = parse_args()
+def main(argv=None):
+
+    args = parse_args(argv)
 
     file_path = args.file
     if not os.path.exists(file_path):
@@ -96,9 +98,9 @@ if __name__ == "__main__":
     if args.type == "Initial Funding":
         days = ""
         all_in_rate        = calc_all_in_rate(
-                             args.spread, 
-                             args.sofr
-                         )
+                                args.spread, 
+                                args.sofr
+                            )
         total_interest_due = calc_tid(
                                 all_in_rate, 
                                 0, 
@@ -137,7 +139,7 @@ if __name__ == "__main__":
                                 total_interest_due, 
                                 last_tx.cash_rate
                             )
-    
+
         # handle transaction amount
     if args.type in ("Draw", "Initial Funding"):
         tx_amount = clean_money_regex(args.amount)  # or pass an extra arg if needed
@@ -181,9 +183,9 @@ if __name__ == "__main__":
         reserve_rate = last_tx.reserve_rate
         ending_principle = clean_money_regex(last_tx.ending_principal) + tx_amount + total_interest_due + clean_money_regex(last_tx.accrued_interest)
 
-    
-    
-    
+
+
+
     if(pik_interest_due == 0):
         pik_interest_due = ""
     if(tx_amount == 0):
@@ -229,7 +231,7 @@ if __name__ == "__main__":
         "Unpaid Accrued Interest" : '"$"#,##0.00',            
         "SOFR Date" : "mm/dd/yyyy",
         "Cash Rate" : "0.00%",
-         "Floor" : "0.00%",
+            "Floor" : "0.00%",
         "PIK rate" : "0.00000%",
         "Spread" : "0.00%",
 
@@ -245,3 +247,6 @@ if __name__ == "__main__":
     )
 
     print(f"Appended row for {args.type} on {args.date} to {file_path}")
+
+if __name__ == "__main__":
+    main()
