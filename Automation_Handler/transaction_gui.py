@@ -1,121 +1,336 @@
 import os
-import subprocess
 import sys
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
+import tkinter.font as tkfont
 from tkcalendar import DateEntry
+import configparser
 from openpyxl import Workbook, load_workbook
+import json, csv
 
-import generate_transactions  # your existing script
+from ScrollableFrame import ScrollableFrame  # your scrollable helper
+
+CONFIG_FILE = 'settings.ini'
 
 class TransactionApp(tk.Tk):
     def __init__(self):
         super().__init__()
+        # font
+        default_font = tkfont.nametofont("TkDefaultFont")
+        default_font.configure(family="Segoe UI", size=10)
+
         self.title("🏦 Transaction Generator")
         self.geometry("700x550")
         self.configure(bg='#E7E7E7')
 
+        # Load or create settings
+        self.cfg = configparser.ConfigParser()
+        if os.path.exists(CONFIG_FILE):
+            self.cfg.read(CONFIG_FILE)
+            # make sure FEATURES exists with correct keys
+            if 'FEATURES' not in self.cfg:
+                self.cfg['FEATURES'] = {}
+            if 'EnableFormulas' not in self.cfg['FEATURES']:
+                self.cfg['FEATURES']['EnableFormulas'] = 'False'
+            if 'EnableSOFRDatabase' not in self.cfg['FEATURES']:
+                self.cfg['FEATURES']['EnableSOFRDatabase'] = 'False'
+            # ensure HEADERS/DATABASE sections exist too
+            if 'HEADERS' not in self.cfg:
+                self.cfg['HEADERS'] = {}
+            if 'DATABASE' not in self.cfg:
+                self.cfg['DATABASE'] = {'ConnectionString': '', 'Username': '', 'Password': ''}
+            # persist any backfills
+            with open(CONFIG_FILE, 'w') as f:
+                self.cfg.write(f)
+        else:
+            self.cfg['HEADERS'] = {
+                'Transaction Type': 'Transaction Type',
+                'Transaction Date': 'Transaction Date',
+                'Days': 'Days',
+                'Transaction Amount': 'Transaction Amount',
+                'Principal': 'Principal',
+                'Interest': 'Interest',
+                'PIK': 'PIK',
+                'All in Interest Rate': 'All in Interest Rate',
+                'Accrued Interest': 'Accrued Interest',
+                'Beginning Principal': 'Beginning Principal',
+                'Ending Principal' : 'Ending Principal',
+                'Unpaid Accrued Interest': 'Unpaid Accrued Interest',
+                'SOFR' : 'SOFR',
+                'Rounded SOFR' : 'Rounded SOFR',
+                'SOFR Date' : 'SOFR Date',
+                'Cash Rate': 'Cash Rate',
+                'Floor' : 'Floor',
+                'PIK rate': 'PIK rate',
+                'Spread' : 'Spread',
+                'Cash Spread' : 'Cash Spread',
+                'Unused Fee Rate': 'Unused Fee Rate',
+                'Reserve': 'Reserve',
+                'Escrow' : 'Escrow',
+                'Reserve Rate' : 'Reserve Rate'
+            }
+            self.cfg['DATABASE'] = {'ConnectionString': '', 'Username': '', 'Password': ''}
+            self.cfg['FEATURES'] = {'EnableFormulas': 'False', 'EnableSOFRDatabase': 'False'}
+            with open(CONFIG_FILE, 'w') as f:
+                self.cfg.write(f)
+
+        # Styles
         self.style = ttk.Style(self)
         self.style.theme_use('clam')
         self._configure_styles()
 
+        # Menu
+        self._build_menu()
+
+        # Main UI
         self._build_ui()
 
+    def _build_menu(self):
+        menubar = tk.Menu(self)
+        options = tk.Menu(menubar, tearoff=0)
+        options.add_command(label='Settings', command=self.open_settings_window)
+        menubar.add_cascade(label='Options', menu=options)
+        self.config(menu=menubar)
+
     def _configure_styles(self):
-        self.style.configure('TFrame', background='#E7E7E7')
-        self.style.configure('TLabelframe', background='#C5E3EC', bordercolor='#AADDEC')
+        self.style.configure('TFrame', background='#C5E3EC')
+        self.style.configure('TLabelframe', background='#C5E3EC', borderwidth=0, relief='flat')
         self.style.configure('TLabelframe.Label', background='#C5E3EC')
-        self.style.configure('TLabel', background='#E7E7E7', foreground='#333333')
-        self.style.configure('TButton', background='#4B97C9', foreground='#333333')
-        self.style.map('TButton', background=[('active', '#4B97C9')])
-        self.style.configure('Accent.TButton', background='#4B97C9', foreground='#333333')
-        self.style.map('Accent.TButton', background=[('active', '#4B97C9')])
+        self.style.configure('TLabel', background='#C5E3EC', foreground='#333333')
+        self.style.configure('TButton', background='#0DBFF5', foreground='#333333')
+        self.style.map('TButton', background=[('active', "#0DBFF5")])
+        self.style.configure('Accent.TButton', background='#0DBFF5', foreground='#333333')
+        self.style.map('Accent.TButton', background=[('active', '#0DBFF5')])
         self.style.configure('TEntry', fieldbackground='#FFFFFF', background='#FFFFFF')
         self.style.configure('TCombobox', fieldbackground='#FFFFFF', background='#FFFFFF')
+        self.style.configure('TCheckbutton', background='#C5E3EC')
 
     def _build_ui(self):
         notebook = ttk.Notebook(self)
         notebook.pack(fill='both', expand=True, padx=10, pady=10)
 
-        # Transaction tab
-        self.tab_tx = ttk.Frame(notebook)
-        notebook.add(self.tab_tx, text='Transaction Module')
-        self._build_transaction_tab(self.tab_tx)
+        # Transaction Module Tab
+        tab_tx = ttk.Frame(notebook)
+        notebook.add(tab_tx, text='Transaction Module')
+        self._build_transaction_tab(tab_tx)
 
-        # Log tab
-        self.tab_log = ttk.Frame(notebook)
-        notebook.add(self.tab_log, text='Log')
-        self._build_log_tab(self.tab_log)
+        # Log Tab
+        tab_log = ttk.Frame(notebook)
+        notebook.add(tab_log, text='Log')
+        self._build_log_tab(tab_log)
+
+    def open_settings_window(self):
+        win = tk.Toplevel(self)
+        win.title('Settings')
+        win.geometry('600x480')
+
+        notebook = ttk.Notebook(win)
+        notebook.pack(fill='both', expand=True, padx=10, pady=10)
+
+        # Main Settings (feature flags)
+        tab_main = ttk.Frame(notebook)
+        notebook.add(tab_main, text='Main Settings')
+        self._build_main_settings_tab(tab_main, win)
+
+        # Column Headers tab
+        tab_hdr = ttk.Frame(notebook)
+        notebook.add(tab_hdr, text='Column Headers')
+        self._build_column_headers_settings_tab(tab_hdr, win)
+
+        # Database Connection tab
+        tab_db = ttk.Frame(notebook)
+        notebook.add(tab_db, text='DB Connection')
+        self._build_database_connection_settings_tab(tab_db, win)
+
+    def _build_main_settings_tab(self, parent, window):
+        frm = ttk.Frame(parent, padding=20)
+        frm.pack(fill='both', expand=True)
+
+        self.enable_formulas = tk.BooleanVar(
+            value=self.cfg.getboolean('FEATURES', 'EnableFormulas', fallback=False)
+        )
+        self.enable_sofrdb  = tk.BooleanVar(
+            value=self.cfg.getboolean('FEATURES', 'EnableSOFRDatabase', fallback=False)
+        )
+
+        ttk.Checkbutton(frm, text="Enable Formulas", variable=self.enable_formulas)\
+            .grid(row=0, column=0, sticky='w', pady=5)
+        ttk.Checkbutton(frm, text="Enable SOFR Database", variable=self.enable_sofrdb)\
+            .grid(row=1, column=0, sticky='w', pady=5)
+
+        ttk.Button(frm, text="Save Settings", command=lambda: self._save_features(window))\
+            .grid(row=2, column=0, pady=20, sticky='w')
+
+    def _build_column_headers_settings_tab(self, parent, window):
+        sf = ScrollableFrame(parent)
+        sf.pack(fill='both', expand=True, padx=10, pady=10)
+
+        hdr_frame = ttk.Labelframe(sf.interior, text='Column Headers', padding=10)
+        hdr_frame.pack(fill='x', pady=5)
+
+        keys = list(self.cfg['HEADERS'].keys())
+        self.header_vars = {}
+        for i, key in enumerate(keys):
+            ttk.Label(hdr_frame, text=key + ":").grid(row=i, column=0, sticky='w', padx=5, pady=2)
+            var = tk.StringVar(value=self.cfg['HEADERS'][key])
+            ttk.Entry(hdr_frame, textvariable=var, width=30).grid(row=i, column=1, padx=5, pady=2)
+            self.header_vars[key] = var
+
+        btns = ttk.Frame(sf.interior)
+        btns.pack(fill='x', pady=8)
+
+        ttk.Button(btns, text='Import JSON…',
+                   command=lambda: self._import_headers_json(keys)).pack(side='left', padx=4)
+        ttk.Button(btns, text='Import CSV…',
+                   command=lambda: self._import_headers_csv(keys)).pack(side='left', padx=4)
+
+        ttk.Button(btns, text='Save Settings', style='Accent.TButton',
+                   command=lambda: self._save_settings(window)).pack(side='right')
+
+    def _import_headers_json(self, expected_keys):
+        path = filedialog.askopenfilename(
+            title="Select header mapping (JSON)",
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")]
+        )
+        if not path:
+            return
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, list):
+                tmp = {}
+                for item in data:
+                    if isinstance(item, dict):
+                        k = item.get("key") or item.get("name") or item.get("header")
+                        v = item.get("value")
+                        if k is not None and v is not None:
+                            tmp[str(k)] = str(v)
+                data = tmp
+            if not isinstance(data, dict):
+                raise ValueError("Invalid JSON format. Expected an object mapping header→value.")
+            for k in expected_keys:
+                if k in data:
+                    self.header_vars[k].set(str(data[k]))
+            messagebox.showinfo("Import", "Headers imported from JSON.")
+        except Exception as e:
+            messagebox.showerror("Import failed", str(e))
+
+    def _import_headers_csv(self, expected_keys):
+        path = filedialog.askopenfilename(
+            title="Select header mapping (CSV)",
+            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")]
+        )
+        if not path:
+            return
+        try:
+            mapping = {}
+            with open(path, "r", encoding="utf-8", newline="") as f:
+                reader = csv.reader(f)
+                for row in reader:
+                    if not row or len(row) < 2:
+                        continue
+                    k = row[0].strip()
+                    v = row[1].strip()
+                    if k:
+                        mapping[k] = v
+            for k in expected_keys:
+                if k in mapping:
+                    self.header_vars[k].set(mapping[k])
+            messagebox.showinfo("Import", "Headers imported from CSV.")
+        except Exception as e:
+            messagebox.showerror("Import failed", str(e))
+
+    def _build_database_connection_settings_tab(self, parent, window):
+        container = ttk.Frame(parent, padding=10)
+        container.pack(fill='both', expand=True)
+        db_frame = ttk.Labelframe(container, text='Database', padding=10)
+        db_frame.pack(fill='x', pady=5)
+
+        ttk.Label(db_frame, text='Connection String:').grid(row=0, column=0, sticky='w', padx=5)
+        self.db_var = tk.StringVar(value=self.cfg['DATABASE'].get('ConnectionString', ''))
+        ttk.Entry(db_frame, textvariable=self.db_var, width=40).grid(row=0, column=1, padx=5)
+
+        ttk.Label(db_frame, text='Username').grid(row=1, column=0, sticky='w', padx=5)
+        self.db_user = tk.StringVar(value=self.cfg['DATABASE'].get('Username', ''))
+        ttk.Entry(db_frame, textvariable=self.db_user, width=40).grid(row=1, column=1, padx=5)
+
+        ttk.Label(db_frame, text='Password').grid(row=2, column=0, sticky='w', padx=5)
+        self.db_pass = tk.StringVar(value=self.cfg['DATABASE'].get('Password', ''))
+        ttk.Entry(db_frame, textvariable=self.db_pass, show='*', width=40).grid(row=2, column=1, padx=5)
+
+        ttk.Button(container, text='Save Settings',
+                   command=lambda: self._save_settings(window)).pack(pady=10)
+
+    def _save_settings(self, window=None):
+        # save headers
+        if hasattr(self, 'header_vars'):
+            for key, var in self.header_vars.items():
+                self.cfg['HEADERS'][key] = var.get()
+        # save db
+        if 'DATABASE' not in self.cfg:
+            self.cfg['DATABASE'] = {}
+        if hasattr(self, 'db_var'):
+            self.cfg['DATABASE']['ConnectionString'] = self.db_var.get()
+        if hasattr(self, 'db_user'):
+            self.cfg['DATABASE']['Username'] = self.db_user.get()
+        if hasattr(self, 'db_pass'):
+            self.cfg['DATABASE']['Password'] = self.db_pass.get()
+
+        with open(CONFIG_FILE, 'w') as f:
+            self.cfg.write(f)
+        messagebox.showinfo('Settings', f'Settings saved to {CONFIG_FILE}')
+        if window:
+            window.destroy()
+
+    def _save_features(self, window):
+        if 'FEATURES' not in self.cfg:
+            self.cfg['FEATURES'] = {}
+        self.cfg['FEATURES']['EnableFormulas']     = str(self.enable_formulas.get())
+        self.cfg['FEATURES']['EnableSOFRDatabase'] = str(self.enable_sofrdb.get())
+        with open(CONFIG_FILE, 'w') as f:
+            self.cfg.write(f)
+        messagebox.showinfo("Settings", "Features saved.")
+        window.destroy()
 
     def _build_transaction_tab(self, parent):
         container = ttk.Frame(parent, padding=10)
         container.pack(fill='both', expand=True)
 
-        # --- File selection ---
+        # File selection
         file_frame = ttk.Labelframe(container, text="Excel File", padding=10)
         file_frame.pack(fill='x', pady=5)
         frame_bg = '#C5E3EC'
 
-        # File Path label
-        tk.Label(file_frame, text="File Path:", bg=frame_bg).pack(
-            anchor='w', padx=5, pady=(0,2)
-        )
-
-        # Path + buttons row
+        tk.Label(file_frame, text="File Path:", bg=frame_bg).pack(anchor='w', padx=5, pady=(0,2))
         path_row = tk.Frame(file_frame, bg=frame_bg)
         path_row.pack(fill='x')
-
         self.file_path_var = tk.StringVar()
-        ttk.Entry(
-            path_row,
-            textvariable=self.file_path_var,
-            state='readonly'
-        ).pack(side='left', fill='x', expand=True)
-
+        ttk.Entry(path_row, textvariable=self.file_path_var, state='readonly').pack(side='left', fill='x', expand=True)
         btn_col = tk.Frame(path_row, bg=frame_bg)
         btn_col.pack(side='right', padx=5)
-        ttk.Button(btn_col, text="Browse", command=self.browse_file) \
-            .pack(fill='x', pady=(0,2))
-        ttk.Button(btn_col, text="New File", command=self.create_new_file) \
-            .pack(fill='x')
+        ttk.Button(btn_col, text="Browse", command=self.browse_file).pack(fill='x', pady=(0,2))
+        ttk.Button(btn_col, text="New File", command=self.create_new_file).pack(fill='x')
 
-        # Sheet Selection label
-        tk.Label(file_frame, text="Sheet Selection:", bg=frame_bg).pack(
-            anchor='w', padx=5, pady=(10,2)
-        )
-
+        tk.Label(file_frame, text="Sheet Selection:", bg=frame_bg).pack(anchor='w', padx=5, pady=(10,2))
         self.sheet_var = tk.StringVar()
-        self.sheet_combo = ttk.Combobox(
-            file_frame,
-            textvariable=self.sheet_var,
-            values=[],
-            state='disabled',
-            width=30
-        )
+        self.sheet_combo = ttk.Combobox(file_frame, textvariable=self.sheet_var, values=[], state='disabled', width=30)
         self.sheet_combo.pack(anchor='w', padx=5)
 
-        # --- Date & Type ---
+        # Date & Type
         dt_frame = ttk.Frame(container)
         dt_frame.pack(fill='x', pady=5)
         ttk.Label(dt_frame, text="Date:").grid(row=0, column=0, padx=5, sticky='w')
-        self.date_entry = DateEntry(
-            dt_frame, width=15, background='#AADDEC',
-            foreground='#333333', borderwidth=2
-        )
+        self.date_entry = DateEntry(dt_frame, width=15, background='#AADDEC', foreground='#333333', borderwidth=2)
         self.date_entry.grid(row=0, column=1, padx=5)
-
         ttk.Label(dt_frame, text="Type:").grid(row=0, column=2, padx=5, sticky='w')
         self.type_var = tk.StringVar()
-        type_combo = ttk.Combobox(
-            dt_frame, textvariable=self.type_var,
-            state='readonly', width=18
-        )
+        type_combo = ttk.Combobox(dt_frame, textvariable=self.type_var, state='readonly', width=18)
         type_combo['values'] = ("Interest accural", "Draw", "Initial Funding")
         type_combo.grid(row=0, column=3, padx=5)
         self.type_var.set("Interest accural")
         self.type_var.trace('w', self.toggle_fields)
 
-        # --- Amount ---
+        # Amount
         amt_frame = ttk.Frame(container)
         amt_frame.pack(fill='x', pady=5)
         self.amt_label = ttk.Label(amt_frame, text="Amount:")
@@ -125,136 +340,39 @@ class TransactionApp(tk.Tk):
         self.amt_entry = ttk.Entry(amt_frame, textvariable=self.amt_var, width=15)
         self.amt_entry.pack(side='left', padx=5)
 
-        # --- Rates (%) ---
+        # Rates (%)
         rates_frame = ttk.Labelframe(container, text="Rates (%)", padding=10)
         rates_frame.pack(fill='x', pady=5)
         ttk.Label(rates_frame, text="SOFR:").grid(row=0, column=0, padx=5)
         self.sofr_var = tk.StringVar(value="4.32887%")
         self.sofr_var.trace_add('write', self._on_sofr_change)
-        ttk.Entry(rates_frame, textvariable=self.sofr_var, width=10)\
-            .grid(row=0, column=1, padx=5)
-
+        ttk.Entry(rates_frame, textvariable=self.sofr_var, width=10).grid(row=0, column=1, padx=5)
         ttk.Label(rates_frame, text="PIK:").grid(row=0, column=2, padx=5)
         self.pik_var = tk.StringVar(value="0.0000%")
         self.pik_var.trace_add('write', self._on_pik_change)
-        ttk.Entry(rates_frame, textvariable=self.pik_var, width=10)\
-            .grid(row=0, column=3, padx=5)
+        ttk.Entry(rates_frame, textvariable=self.pik_var, width=10).grid(row=0, column=3, padx=5)
 
-        # --- Funding Details (hidden by default) ---
+        # Funding Details placeholder (pack when Initial Funding)
         self.funding_frame = ttk.Labelframe(container, text="Funding Details", padding=10)
 
-        ttk.Label(self.funding_frame, text="Cash Rate:")\
-            .grid(row=0, column=0, padx=5, sticky='w')
-        self.cash_var = tk.StringVar(value="0.00%")
-        self.cash_var.trace_add('write', self._on_cash_change)
-        ttk.Entry(self.funding_frame, textvariable=self.cash_var, width=10)\
-            .grid(row=0, column=1, padx=5)
-
-        ttk.Label(self.funding_frame, text="Floor:")\
-            .grid(row=0, column=2, padx=5, sticky='w')
-        self.floor_var = tk.StringVar(value="0.00%")
-        self.floor_var.trace_add('write', self._on_floor_change)
-        ttk.Entry(self.funding_frame, textvariable=self.floor_var, width=10)\
-            .grid(row=0, column=3, padx=5)
-
-        ttk.Label(self.funding_frame, text="Spread:")\
-            .grid(row=0, column=4, padx=5, sticky='w')
-        self.spread_var = tk.StringVar(value="0.00%")
-        self.spread_var.trace_add('write', self._on_spread_change)
-        ttk.Entry(self.funding_frame, textvariable=self.spread_var, width=10)\
-            .grid(row=0, column=5, padx=5)
-
-        # --- Generate button ---
-        self.generate_btn = ttk.Button(
-            container,
-            text="Generate Transactions",
-            style="Accent.TButton",
-            command=self.generate
-        )
+        # Generate
+        self.generate_btn = ttk.Button(container, text="Generate Transactions", style="Accent.TButton", command=self.generate)
         self.generate_btn.pack(pady=15)
-
-        # initial toggle to set correct visibility
         self.toggle_fields()
 
     def _build_log_tab(self, parent):
-        log_frame = ttk.Frame(parent, padding=10)
-        log_frame.pack(fill='both', expand=True)
-        self.log_text = tk.Text(log_frame, wrap='word',
-                                 state='disabled', bg='#F5F5F5')
+        frame = ttk.Frame(parent, padding=10)
+        frame.pack(fill='both', expand=True)
+        self.log_text = tk.Text(frame, wrap='word', state='disabled', bg='#F5F5F5')
         self.log_text.pack(fill='both', expand=True)
 
-    def _log(self, message: str):
-        self.log_text.configure(state='normal')
-        self.log_text.insert('end', message + '\n')
-        self.log_text.configure(state='disabled')
-        self.log_text.see('end')
-
-    # --- formatting callbacks ---
-    def _on_amt_change(self, *args):
-        val = self.amt_var.get()
-        num = ''.join(ch for ch in val if ch.isdigit() or ch == '.')
-        self.amt_var.set(f"${num}")
-
-    def _on_sofr_change(self, *args):
-        val = self.sofr_var.get()
-        num = ''.join(ch for ch in val if ch.isdigit() or ch == '.')
-        self.sofr_var.set(f"{num}%")
-
-    def _on_pik_change(self, *args):
-        val = self.pik_var.get()
-        num = ''.join(ch for ch in val if ch.isdigit() or ch == '.')
-        self.pik_var.set(f"{num}%")
-
-    def _on_cash_change(self, *args):
-        val = self.cash_var.get()
-        num = ''.join(ch for ch in val if ch.isdigit() or ch == '.')
-        self.cash_var.set(f"{num}%")
-
-    def _on_floor_change(self, *args):
-        val = self.floor_var.get()
-        num = ''.join(ch for ch in val if ch.isdigit() or ch == '.')
-        self.floor_var.set(f"{num}%")
-
-    def _on_spread_change(self, *args):
-        val = self.spread_var.get()
-        num = ''.join(ch for ch in val if ch.isdigit() or ch == '.')
-        self.spread_var.set(f"{num}%")
-
-    # --- show/hide fields based on transaction type ---
-    def toggle_fields(self, *args):
-        tx_type = self.type_var.get()
-
-        # Amount field for Funding/Draw
-        if tx_type in ("Initial Funding", "Draw"):
-            self.amt_label.pack(side='left', padx=5)
-            self.amt_entry.pack(side='left', padx=5)
-        else:
-            self.amt_label.pack_forget()
-            self.amt_entry.pack_forget()
-
-        # Funding Details only for Initial Funding
-        if tx_type == "Initial Funding":
-        # insert right above the Generate button:
-            self.funding_frame.pack(
-                fill='x',
-                pady=5,
-                before=self.generate_btn
-            )
-        else:
-            self.funding_frame.pack_forget()
-
-    # --- file / sheet logic ---
+    # --- callbacks and helpers ---
     def browse_file(self):
-        path = filedialog.askopenfilename(
-            filetypes=[("Excel files", "*.xlsx;*.xlsm")],
-            title="Select an Excel file"
-        )
+        path = filedialog.askopenfilename(filetypes=[("Excel files", "*.xlsx;*.xlsm")])
         if not path:
             return
-
         self.file_path_var.set(path)
         self._log(f"Selected file: {path}")
-
         try:
             wb = load_workbook(path, read_only=True, data_only=True)
             sheets = wb.sheetnames
@@ -266,79 +384,81 @@ class TransactionApp(tk.Tk):
             messagebox.showerror("Error", f"Could not read sheets:\n{e}")
 
     def create_new_file(self):
-        save_path = filedialog.asksaveasfilename(
-            defaultextension=".xlsx",
-            filetypes=[("Excel files", "*.xlsx")],
-            title="Create new Excel file..."
-        )
+        save_path = filedialog.asksaveasfilename(defaultextension=".xlsx", filetypes=[("Excel files", "*.xlsx")])
         if not save_path:
             return
+        wb = Workbook()
+        ws = wb.active
+        ws.append(list(self.cfg['HEADERS'].values()))
+        wb.save(save_path)
+        self.file_path_var.set(save_path)
+        self.sheet_combo.config(values=[ws.title], state='readonly')
+        self.sheet_var.set(ws.title)
+        self._log(f"Created new file: {save_path}")
+        messagebox.showinfo("Success", f"New Excel file created:\n{save_path}")
 
-        try:
-            wb = Workbook()
-            ws = wb.active
-            # initialize headers
-            ws.append([
-                "Transaction Type", "Transaction Date", "Days",
-                "Transaction Amount", "Principal", "Interest", "PIK",
-                "All in Interest Rate", "Accrued Interest",
-                "Beginning Principal", "Ending Principal",
-                "Unpaid Accrued Interest", "SOFR", "Cash Rate",
-                "Floor", "PIK rate", "Spread", "Cash Spread",
-                "Unused Fee Rate", "Reserve", "Escrow", "Reserve Rate"
-            ])
-            wb.save(save_path)
+    def toggle_fields(self, *args):
+        t = self.type_var.get()
+        if t in ("Initial Funding", "Draw"):
+            self.amt_label.pack(side='left', padx=5)
+            self.amt_entry.pack(side='left', padx=5)
+        else:
+            self.amt_label.pack_forget()
+            self.amt_entry.pack_forget()
+        if t == "Initial Funding":
+            self.funding_frame.pack(fill='x', pady=5, before=self.generate_btn)
+        else:
+            self.funding_frame.pack_forget()
 
-            self.file_path_var.set(save_path)
-            self._log(f"Created new file: {save_path}")
-            messagebox.showinfo("Success", f"New Excel file created:\n{save_path}")
-        except Exception as e:
-            self._log(f"Error creating file: {e}")
-            messagebox.showerror("Error", f"Failed to create file:\n{e}")
+    def _on_amt_change(self, *args):
+        v = ''.join(ch for ch in self.amt_var.get() if ch.isdigit() or ch == '.')
+        self.amt_var.set(f"${v}")
 
-    # --- generate call ---
+    def _on_sofr_change(self, *args):
+        v = ''.join(ch for ch in self.sofr_var.get() if ch.isdigit() or ch == '.')
+        self.sofr_var.set(f"{v}%")
+
+    def _on_pik_change(self, *args):
+        v = ''.join(ch for ch in self.pik_var.get() if ch.isdigit() or ch == '.')
+        self.pik_var.set(f"{v}%")
+
     def generate(self):
-        path = self.file_path_var.get()
-        # … your existing validation …
+        # quick validation
+        if not self.file_path_var.get():
+            messagebox.showerror("Error", "Please select an Excel file.")
+            return
+        if not self.sheet_var.get():
+            messagebox.showerror("Error", "Please select a sheet.")
+            return
 
-        # build the same list you’d pass on the CLI:
         argv = [
-            "--file", path,
+            "--file", self.file_path_var.get(),
             "--date", self.date_entry.get_date().strftime("%m/%d/%Y"),
-            "--type", self.type_var.get()
+            "--type", self.type_var.get(),
+            "--sheet", self.sheet_var.get()
         ]
 
-        # optional args:
-        raw_amt = self.amt_var.get().lstrip('$')
-        if raw_amt and self.type_var.get() in ("Initial Funding", "Draw"):
-            argv += ["--amount", raw_amt]
+        # amount only for Draw or Initial Funding
+        if self.type_var.get() in ("Initial Funding", "Draw"):
+            raw_amt = self.amt_var.get().lstrip('$').strip()
+            if raw_amt:
+                argv += ["--amount", raw_amt]
 
-        sofr = self.sofr_var.get().rstrip('%')
-        if sofr and float(sofr) != 0:
+        # SOFR / PIK if present
+        sofr = self.sofr_var.get().rstrip('%').strip()
+        if sofr:
             argv += ["--sofr", f"{sofr}%"]
-
-        pik = self.pik_var.get().rstrip('%')
-        if pik and float(pik) != 0:
+        pik = self.pik_var.get().rstrip('%').strip()
+        if pik:
             argv += ["--pik", f"{pik}%"]
 
-        sheet = self.sheet_var.get()
-        if sheet:
-            argv += ["--sheet", sheet]
+        # formulas flag only when enabled
+        if self.cfg.getboolean('FEATURES', 'EnableFormulas', fallback=False):
+            argv.append("--formulas")
 
-        if self.type_var.get() == "Initial Funding":
-            cr = self.cash_var.get().rstrip('%')
-            fl = self.floor_var.get().rstrip('%')
-            sp = self.spread_var.get().rstrip('%')
-            if cr:
-                argv += ["--cashrate", f"{cr}%"]
-            if fl:
-                argv += ["--floor", f"{fl}%"]
-            if sp:
-                argv += ["--spread", f"{sp}%"]
-
+        self._log(f"Running in-process: generate_transactions.main({argv})")
         try:
-            self._log(f"Running in-process: generate_transactions.main({argv})")
-            # call your CLI logic directly:
+            import generate_transactions
             generate_transactions.main(argv)
             self._log("Transactions generated successfully.")
             messagebox.showinfo("Success", "Transactions generated successfully.")
@@ -346,6 +466,13 @@ class TransactionApp(tk.Tk):
             self._log(f"Error: {e}")
             messagebox.showerror("Error", str(e))
 
-if __name__ == "__main__":
+    def _log(self, msg):
+        self.log_text.configure(state='normal')
+        self.log_text.insert('end', msg + '\n')
+        self.log_text.configure(state='disabled')
+        self.log_text.see('end')
+
+
+if __name__ == '__main__':
     app = TransactionApp()
     app.mainloop()
